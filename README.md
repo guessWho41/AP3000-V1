@@ -4,7 +4,7 @@ Repository for building custom [OpenWrt](https://github.com/openwrt/openwrt) for
 
 <!-- package-list-start -->
 - [Pesa1234's](https://forum.openwrt.org/u/pesa1234) [patches](https://github.com/pesa1234/openwrt)
-- [smp_affinity](https://github.com/guessWho41/AP3000/blob/main/files/etc/init.d/smp_affinity) script to spread network interrupts and receive processing across all CPUs
+- [smp_affinity](https://github.com/guessWho41/AP3000-V1/blob/main/files/etc/init.d/smp_affinity) script to spread network interrupts and receive processing across all CPUs
 - Dropbear replaced with OpenSSH and SFTP with [hardened config](https://github.com/cjom/GL-MT6000/tree/main/files/etc/ssh) by [Cjom](https://forum.openwrt.org/u/cjom)
 - Mbed TLS relaced with OpenSSL
 - Wi-Fi UCODE scripts
