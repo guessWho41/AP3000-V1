@@ -1,0 +1,81 @@
+Package: cgi-io
+Version: 2026.07.21~31cb3c89-r1
+Depends: libc, libubox20261127, libubus20261123
+Provides: cgi-io-any
+Source: feeds/packages/net/cgi-io
+License: GPL-2.0-or-later
+Section: net
+Maintainer: John Crispin <blogic@openwrt.org>
+Architecture: aarch64_cortex-a53
+Installed-Size: 21100
+Description: This package contains an cgi utility that is useful for up/downloading files
+
+Package: openssh-keygen
+Version: 10.6_p2-r3
+Depends: libc, libopenssl3, zlib
+Provides: openssh-keygen-any
+Source: feeds/packages/net/openssh
+License: BSD-2-Clause BSD-3-Clause ISC
+Section: net
+URL: https://www.openssh.com/
+CPE-ID: cpe:/a:openbsd:openssh
+Maintainer: John Audia <therealgraysky@proton.me>
+Architecture: aarch64_cortex-a53
+Installed-Size: 314910
+Description: OpenSSH keygen.
+
+Package: openssh-moduli
+Version: 10.6_p2-r3
+Depends: libc, openssh-keygen
+Provides: openssh-moduli-any
+Source: feeds/packages/net/openssh
+License: BSD-2-Clause BSD-3-Clause ISC
+Section: net
+URL: https://www.openssh.com/
+CPE-ID: cpe:/a:openbsd:openssh
+Maintainer: John Audia <therealgraysky@proton.me>
+Architecture: aarch64_cortex-a53
+Installed-Size: 673956
+Description: OpenSSH server moduli file.
+
+Package: openssh-server
+Version: 10.6_p2-r3
+Depends: libc, libopenssl3, openssh-keygen, zlib
+Provides: openssh-server-any
+Source: feeds/packages/net/openssh
+License: BSD-2-Clause BSD-3-Clause ISC
+Section: net
+URL: https://www.openssh.com/
+CPE-ID: cpe:/a:openbsd:openssh
+Maintainer: John Audia <therealgraysky@proton.me>
+Architecture: aarch64_cortex-a53
+Installed-Size: 1197004
+Description: OpenSSH server.
+
+Package: openssh-sftp-server
+Version: 10.6_p2-r3
+Depends: libc
+Provides: openssh-sftp-server-any
+Source: feeds/packages/net/openssh
+License: BSD-2-Clause BSD-3-Clause ISC
+Section: net
+URL: https://www.openssh.com/
+CPE-ID: cpe:/a:openbsd:openssh
+Maintainer: John Audia <therealgraysky@proton.me>
+Architecture: aarch64_cortex-a53
+Installed-Size: 64666
+Description: OpenSSH SFTP server.
+
+Package: usteer-ng
+Version: 2026.12.10~b9012967-r1
+Depends: libblobmsg-json20261127, libc, libnl-tiny1, libubox20261127, libubus20261123
+Provides: usteer=2026.12.10~b9012967-r1, usteer-ng-any
+Source: usteer-ng/openwrt/usteer-ng
+License: GPL-2.0-only
+Section: net
+URL: https://github.com/NilsRo/usteer-ng/
+Maintainer: Nils Hendrik Rottgardt <n.rottgardt@gmail.com>
+Architecture: aarch64_cortex-a53
+Installed-Size: 89299
+Description: Usteer - Next Generation OpenWrt AP roaming assist daemon
+
