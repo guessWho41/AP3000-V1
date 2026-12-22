@@ -1,0 +1,343 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+
+START=99
+USE_PROCD=1
+
+# IRQ affinity and RPS for the Cudy AP3000 v1 (MT7981B, two Cortex-A53
+# cores, one 2.5 Gbit/s port on gmac0 without a switch, used as an access
+# point: eth0 is the uplink in br-lan). The layout follows the gl-mt3000
+# profile (MT7981B, no switch) of advanced_setup in pesa1234's OpenWrt fork.
+#
+# /etc/config/smp, section 'settings' (all options optional):
+#   enabled   1 (default): pin the IRQs and set RPS, 0: do nothing
+#   rps_type  only used when network.globals.packet_steering is 0;
+#             otherwise netifd's packet steering sets RPS
+#             0 (default): RPS off on every interface
+#             1: Wi-Fi interfaces on CPU1, off the CPU of the Wi-Fi IRQ
+#             2: as 1, plus eth0 on CPU0 when RSS is off (its RX IRQ is
+#                on CPU1; with RSS the rings already spread it), and VPN
+#                tunnels and PPP devices on both CPUs
+#
+# /etc/hotplug.d/net/30-smp-rps sets RPS on devices created later (a VPN
+# tunnel at each start, a PPP device at each connection, Wi-Fi interfaces
+# after a wifi reload), and
+# /usr/libexec/platform/packet-steering.sh keeps netifd from resetting it.
+
+STARTUP_DELAY=30
+STARTUP_MARKER=/tmp/smp_affinity.done
+
+# The uplink port
+ETH_DEV=eth0
+
+# CPU for each IRQ: a GIC hardware IRQ number (GIC_SPI + 32), or
+# name:<last column of /proc/interrupts>. Entries the running kernel does
+# not have are skipped. An entry starting with "?" is optional: it is
+# skipped without a log line when the running kernel does not have it.
+#   221-224  Ethernet RX rings pdma0-3, SPI 189-192, only with the MT7981
+#            RSS patches (999-2701 and the RSS driver patches)
+#   229      Ethernet TX (fe1, SPI 197)
+#   230      Ethernet RX (fe2, SPI 198), only requested without RSS
+#   mt7915e  Wi-Fi: the WED IRQ (SPI 205) when WED is on, the WMAC IRQ
+#            (SPI 213) when it is off; mt7915e requests either one under
+#            its module name
+# Set by irq_layout: with RSS the rings pdma0/pdma2 share CPU0 with the
+# Wi-Fi, pdma1/pdma3 and TX are on CPU1; without RSS the Wi-Fi is on CPU0
+# and the Ethernet RX and TX on CPU1.
+IRQ_CPUS_RSS="
+221 0
+223 0
+name:mt7915e 0
+222 1
+224 1
+229 1
+"
+IRQ_CPUS_NO_RSS="
+name:mt7915e 0
+229 1
+230 1
+"
+
+extra_command "run_deferred" "Run the delayed boot-time setup"
+extra_command "rps_apply" "Set RPS again on every network device"
+extra_command "rps_dev" "Set RPS on a network device created after the setup"
+
+log() {
+	logger -t smp_affinity -p "daemon.${2:-notice}" "$1"
+	if [ -t 1 ]; then
+		echo "$1"
+	fi
+}
+
+# True when the Ethernet receives on the four RSS rings
+rss_on() {
+	[ -d "/sys/class/net/$ETH_DEV/queues/rx-3" ]
+}
+
+# Sets IRQ_CPUS for pin_irqs
+irq_layout() {
+	if rss_on; then
+		IRQ_CPUS=$IRQ_CPUS_RSS
+	else
+		IRQ_CPUS=$IRQ_CPUS_NO_RSS
+	fi
+}
+
+# Sets devtype to the DEVTYPE of a network device, empty when it has none
+get_devtype() {
+	local line
+
+	devtype=
+	[ -r "/sys/class/net/$1/uevent" ] || return 0
+	while read -r line; do
+		case "$line" in
+		DEVTYPE=*)
+			devtype=${line#DEVTYPE=}
+			return 0
+			;;
+		esac
+	done < "/sys/class/net/$1/uevent"
+}
+
+pin_irqs() {
+	local IRQ_CPUS virq cpu entry id cur
+
+	pgrep -x irqbalance >/dev/null &&
+		log "irqbalance is running and may move these IRQs again" warn
+
+	irq_layout
+	if rss_on; then
+		log "RSS is on: four Ethernet RX rings"
+	else
+		log "RSS is off: one Ethernet RX IRQ"
+	fi
+
+	# One pass over /proc/interrupts: "<linux irq or -> <cpu> <entry>"
+	awk -v map="$IRQ_CPUS" '
+		NR == 1 { ncpu = NF; next }
+		$1 ~ /^[0-9]+:$/ {
+			irq = substr($1, 1, length($1) - 1)
+			if ($(ncpu + 2) ~ /^GIC/ && !(("hw" $(ncpu + 3)) in found))
+				found["hw" $(ncpu + 3)] = irq
+			if (!(("name:" $NF) in found))
+				found["name:" $NF] = irq
+		}
+		END {
+			n = split(map, line, "\n")
+			for (i = 1; i <= n; i++) {
+				if (split(line[i], f, " ") != 2)
+					continue
+				id = f[1]
+				sub(/^\?/, "", id)
+				key = (id ~ /^name:/) ? id : "hw" id
+				print ((key in found) ? found[key] : "-"), f[2], f[1]
+			}
+		}
+	' /proc/interrupts | while read -r virq cpu entry; do
+		[ -d "/sys/devices/system/cpu/cpu$cpu" ] || continue
+		id=${entry#\?}
+		if [ "$virq" = "-" ]; then
+			[ "$id" = "$entry" ] && log "IRQ $id not present, skipping"
+			continue
+		fi
+		read -r cur < "/proc/irq/$virq/smp_affinity_list"
+		# Already there: nothing to write or log
+		if [ "$cur" = "$cpu" ]; then
+			continue
+		elif echo "$cpu" > "/proc/irq/$virq/smp_affinity_list"; then
+			log "IRQ $id (Linux IRQ $virq) pinned to CPU$cpu"
+		else
+			log "Failed to pin IRQ $id (Linux IRQ $virq) to CPU$cpu" err
+		fi
+	done
+}
+
+# WireGuard, OpenVPN DCO and tun devices, and PPP devices, whatever their
+# name. A tunnel hands what it decrypts to the stack on one CPU at a time.
+vpn_dev() {
+	local devtype
+
+	get_devtype "$1"
+	case "$devtype" in
+	wireguard|ovpn|ppp) return 0 ;;
+	esac
+	[ -e "/sys/class/net/$1/tun_flags" ]
+}
+
+# netifd's packet steering only steers devices with hardware under them:
+# take off the VPN tunnels and PPP devices what rps_type 2 gave them, which
+# they would otherwise keep until they are made again.
+clear_vpn_rps() {
+	local dev
+
+	for dev in /sys/class/net/*; do
+		dev=${dev##*/}
+		vpn_dev "$dev" && rps_write "$dev" 0
+	done
+}
+
+# Sets rps_type, all and eth_mask for get_rps_mask.
+# /etc/config/smp has to be loaded already.
+rps_prepare() {
+	config_get rps_type settings rps_type 0
+
+	all=$(( (1 << $(grep -c '^processor' /proc/cpuinfo)) - 1 ))
+	eth_mask=0
+	# Without RSS the Ethernet RX IRQ is on CPU1: steer what it receives
+	# to CPU0. With RSS the rings already spread it over both CPUs.
+	[ "$rps_type" = 2 ] && ! rss_on && eth_mask=1
+	return 0
+}
+
+# Sets mask to the RPS mask of a device as a number, or fails for a device
+# RPS is not set on
+get_rps_mask() {
+	mask=0
+
+	if vpn_dev "$1"; then
+		[ "$rps_type" = 2 ] && mask=$all
+	else
+		case "$1" in
+		wlan*|phy*)
+			case "$rps_type" in
+			1|2) mask=$(( all & ~1 )) ;;
+			esac
+			;;
+		"$ETH_DEV")
+			mask=$eth_mask
+			;;
+		eth*)
+			# VLAN devices on the uplink: eth0 already steers
+			# what they receive
+			;;
+		*)
+			return 1
+			;;
+		esac
+	fi
+	return 0
+}
+
+# Writes a mask (a number) to every receive queue of a device, logging only
+# changes
+rps_write() {
+	local dev="$1" mask="$2" rxq cur changed=0
+
+	for rxq in /sys/class/net/"$dev"/queues/rx-*/rps_cpus; do
+		[ -e "$rxq" ] || continue
+		read -r cur < "$rxq"
+		# The kernel puts a comma between each 32 CPUs
+		case "$cur" in
+		*,*) cur=$(echo "$cur" | tr -d ',') ;;
+		esac
+		[ $(( 0x${cur:-0} )) -eq "$mask" ] && continue
+		printf '%x\n' "$mask" > "$rxq" && changed=1
+	done
+	[ "$changed" = 1 ] && log "RPS of $dev set to $(printf '%x' "$mask")"
+	return 0
+}
+
+set_rps() {
+	local rps_type all eth_mask dev mask
+
+	rps_prepare
+	for dev in /sys/class/net/*; do
+		dev=${dev##*/}
+		get_rps_mask "$dev" && rps_write "$dev" "$mask"
+	done
+}
+
+# True when this script sets RPS: enabled, on this board, with netifd's
+# packet steering off
+rps_owned() {
+	local enabled
+
+	config_load smp
+	config_get_bool enabled settings enabled 1
+	[ "$enabled" = 1 ] || return 1
+	[ "$(board_name)" = cudy,ap3000-v1 ] || return 1
+	[ "$(uci -q get network.globals.packet_steering)" = 0 ]
+}
+
+run_setup() {
+	local enabled packet_steering board
+
+	config_load smp
+	config_get_bool enabled settings enabled 1
+
+	if [ "$enabled" != 1 ]; then
+		log "Disabled in /etc/config/smp"
+	else
+		board=$(board_name)
+		case "$board" in
+		cudy,ap3000-v1)
+			pin_irqs
+
+			packet_steering=$(uci -q get network.globals.packet_steering)
+			if [ "${packet_steering:-1}" = 0 ]; then
+				set_rps
+			else
+				# netifd places RPS away from the CPUs that take the
+				# receive IRQs, so it has to see the new layout
+				log "RPS is left to netifd's packet steering"
+				clear_vpn_rps
+				/etc/init.d/packet_steering reload
+			fi
+			;;
+		*)
+			log "No IRQ layout for board $board"
+			;;
+		esac
+	fi
+
+	# Also when disabled, so that a later reload runs at once
+	touch "$STARTUP_MARKER"
+}
+
+# Called by /usr/libexec/platform/packet-steering.sh on every network,
+# firewall or interface event; fails when netifd should set RPS instead
+rps_apply() {
+	rps_owned || return 1
+	# The boot-time run sets it the first time
+	[ -f "$STARTUP_MARKER" ] || return 0
+	set_rps
+}
+
+# Called by /etc/hotplug.d/net/30-smp-rps for a device added after the setup
+rps_dev() {
+	local rps_type all eth_mask mask
+
+	[ -n "$1" ] && [ -d "/sys/class/net/$1" ] || return 0
+	[ -f "$STARTUP_MARKER" ] || return 0
+	rps_owned || return 0
+
+	rps_prepare
+	get_rps_mask "$1" && rps_write "$1" "$mask"
+	return 0
+}
+
+run_deferred() {
+	sleep "${1:-0}"
+	run_setup
+}
+
+start_service() {
+	local delay=0
+
+	[ -f "$STARTUP_MARKER" ] || delay=$STARTUP_DELAY
+
+	procd_open_instance
+	procd_set_param command "$initscript" run_deferred "$delay"
+	procd_close_instance
+}
+
+reload_service() {
+	# The boot-time run picks up the latest configuration
+	[ -f "$STARTUP_MARKER" ] || return 0
+
+	run_setup
+}
+
+service_triggers() {
+	procd_add_reload_trigger "smp" "network"
+}
