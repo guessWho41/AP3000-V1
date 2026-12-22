@@ -267,19 +267,19 @@ jobs:
           repository: muink/luci-app-dnsproxy
           path: package/luci-app-dnsproxy
 
-      - name: Checkout mwan3 nftables repository
+      - name: Checkout usteer-ng
         uses: actions/checkout@v7
         with:
-          repository: dl12345/mwan3
-          path: feeds/packages/net/mwan3
-          ref: openwrt-25.12-beta
+          repository: NilsRo/usteer-ng
+          path: usteer-ng
+          fetch-depth: 0
 
-      - name: Checkout luci-app-mwan3 nftables repository
-        uses: actions/checkout@v7
-        with:
-          repository: dl12345/luci-app-mwan3
-          path: feeds/luci/applications/luci-app-mwan3
-          ref: openwrt-25.12-beta
+      - name: Pin usteer-ng version
+        run: |
+          cd usteer-ng
+          SRC_SHA=$(git rev-parse HEAD)
+          SRC_DATE=$(git show -s --format=%cd --date=short HEAD)
+          sed -i -e '/^PKG_VERSION:=/d' -e "s|^PKG_SOURCE_VERSION:=.*|PKG_SOURCE_VERSION:=${SRC_SHA}\nPKG_SOURCE_DATE:=${SRC_DATE}\nPKG_RELEASE:=1|" openwrt/usteer-ng/Makefile
 
       - name: Apply feeds patches
         run: |
