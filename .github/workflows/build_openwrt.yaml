@@ -378,7 +378,7 @@ jobs:
       - name: Upload artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: gl-be14000-firmware
+          name: ap3000-v1-firmware
           path: release/*
 
       - name: Commit build artifacts
