@@ -12,5 +12,5 @@ Repository for building custom [OpenWrt](https://github.com/openwrt/openwrt) for
 - TCP BBR
 - usteer
 - ZRAM
-- Removed: odhcpd and ppp
+- Removed: dnsmasq, odhcp and ppp
 <!-- package-list-end -->
