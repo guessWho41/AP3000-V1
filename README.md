@@ -8,7 +8,7 @@ Repository for building custom [OpenWrt](https://github.com/openwrt/openwrt) for
 - Dropbear replaced with OpenSSH and SFTP with [hardened config](https://github.com/cjom/GL-MT6000/tree/main/files/etc/ssh) by [Cjom](https://forum.openwrt.org/u/cjom)
 - Mbed TLS relaced with OpenSSL
 - Wi-Fi UCODE scripts
-- Bridger
+- bridger
 - TCP BBR
 - usteer
 - ZRAM
