@@ -4,9 +4,9 @@
 		"read": {
 			"file": {
 				"/etc/modules.conf": [ "read" ],
-				"/etc/modules.d/mt7996e": [ "read" ],
-				"/sys/module/mt7996e/parameters/wed_enable": [ "read" ],
-				"/bin/grep mt7996e /proc/interrupts": [ "exec" ]
+				"/etc/modules.d/mt7915e": [ "read" ],
+				"/sys/module/mt7915e/parameters/wed_enable": [ "read" ],
+				"/bin/grep mt7915e /proc/interrupts": [ "exec" ]
 			},
 			"ubus": {
 				"file": [ "read", "exec" ]
