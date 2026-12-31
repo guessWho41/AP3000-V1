@@ -1,0 +1,45 @@
+From: OddBlueDog <3959851+OddBlueDog@users.noreply.github.com>
+Date: Fri, 23 Oct 2026 19:28:31 +0100
+Subject: [PATCH] wifi: mt76: report pending tx status with the station before
+ a reset
+
+mt76_reset_device() unpublished each wcid and then cleaned it up, which
+flushes the frames still waiting for a tx status (status-requested
+frames whose DMA the reset completed but whose TXS the restarted firmware
+never sends: EAPOL, mac80211's client probes, frames with an ack
+report). mt76_tx_status_unlock() looks the station up through the
+published wcid, so they went to ieee80211_tx_status_ext() with no
+station, and mac80211 released their AQL airtime from the radio's totals
+only: the station's aql_tx_pending kept it, for as long as the station
+stays (it outlives the reset), a few hundred us per frame and more with
+each reset, all off the station's AQL budget.
+
+Report them first, with mt76_tx_status_check(dev, true), while every
+wcid still leads to its station. They are reported as not acked, as
+before; mac80211 now also counts them as the station's lost packets: a
+handful, where its CQM packet-loss event needs 50 and no ack for a
+second.
+
+mt76_test_reset_device_tx_status, with ieee80211_tx_status_ext() stubbed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+[Origin: OddBlueDog/openwrt milkflint-25.12, 0100-wifi-mt76-report-pending-tx-status-with-the-station-.patch; test files dropped, refreshed on mt76 8ff5a5a]
+---
+diff --git a/mac80211.c b/mac80211.c
+--- a/mac80211.c
++++ b/mac80211.c
+@@ -921,6 +921,14 @@ void mt76_reset_device(struct mt76_dev *dev)
+ {
+ 	int i;
+ 
++	/*
++	 * The restarted firmware sends no status for the frames still
++	 * waiting for one. Report them while their wcid leads to the
++	 * station: mac80211 releases a station's AQL airtime only for frames
++	 * reported with it, and the station outlives the reset.
++	 */
++	mt76_tx_status_check(dev, true);
++
+ 	rcu_read_lock();
+ 	for (i = 0; i < ARRAY_SIZE(dev->wcid); i++) {
+ 		struct mt76_wcid *wcid;

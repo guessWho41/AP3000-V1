@@ -1,0 +1,84 @@
+From: OddBlueDog <3959851+OddBlueDog@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 09:58:12 +0000
+Subject: [PATCH] wifi: mt76: mt7915: what the chip has already isn't added
+ again
+
+After a full reset, mac80211's restart asks for every interface and station
+it has. Some of them can be in the chip by then: an interface that was
+opened while the reset ran (its add waited for the reset's mutex), or all
+of them, when the restart runs twice. It does when a second reset is over
+before the restart after the first one gets the network lock. The first run
+then restores everything, and the other follows with no reset in between.
+
+The second add gave an interface or a station a second index, and left the
+first one's entry in the station table pointing at it. Once it was gone,
+the next full reset wrote to the freed memory behind that entry: a kernel
+crash.
+
+They stay as they are now. An entry in the table is there only once the
+chip has the interface or station, and every reset takes it out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+[Origin: OddBlueDog/openwrt milkflint-25.12, 0275-wifi-mt76-mt7915-what-the-chip-has-already-isn-t-add.patch; test files dropped, refreshed on mt76 8ff5a5a]
+---
+diff --git a/mt7915/main.c b/mt7915/main.c
+--- a/mt7915/main.c
++++ b/mt7915/main.c
+@@ -245,6 +245,19 @@ static int mt7915_add_interface(struct ieee80211_hw *hw,
+ 
+ 	mutex_lock(&dev->mt76.mutex);
+ 
++	/*
++	 * In the chip already: opened while a full reset ran, or added by a
++	 * restart that a second reset overtook. mac80211's next restart asks
++	 * for every interface it has, this one included, and a second add
++	 * would leave the first entry pointing at it after it is gone. (A new
++	 * interface has index 0 here, which is the global entry's.)
++	 */
++	if (rcu_access_pointer(dev->mt76.wcid[mvif->sta.wcid.idx]) ==
++	    &mvif->sta.wcid) {
++		mutex_unlock(&dev->mt76.mutex);
++		return 0;
++	}
++
+ 	mt76_testmode_reset(phy->mt76, true);
+ 
+ 	if (vif->type == NL80211_IFTYPE_MONITOR &&
+@@ -1084,6 +1097,28 @@ void mt7915_mac_sta_remove(struct mt76_dev *mdev, struct ieee80211_vif *vif,
+ 	synchronize_rcu();
+ }
+ 
++static int mt7915_sta_state(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
++			    struct ieee80211_sta *sta,
++			    enum ieee80211_sta_state old_state,
++			    enum ieee80211_sta_state new_state)
++{
++	struct mt76_wcid *wcid = (struct mt76_wcid *)sta->drv_priv;
++	struct mt7915_dev *dev = mt7915_hw_dev(hw);
++
++	/*
++	 * In the chip already: a second reset was over before mac80211's
++	 * restart after the first began, so that one restored everything, and
++	 * another follows without a reset in between. A second add would leave
++	 * the first entry pointing at the station after it is gone. (A new
++	 * station has index 0 here, which is the global entry's.)
++	 */
++	if (old_state == IEEE80211_STA_NOTEXIST &&
++	    rcu_access_pointer(dev->mt76.wcid[wcid->idx]) == wcid)
++		return 0;
++
++	return mt76_sta_state(hw, vif, sta, old_state, new_state);
++}
++
+ static void mt7915_tx(struct ieee80211_hw *hw,
+ 		      struct ieee80211_tx_control *control,
+ 		      struct sk_buff *skb)
+@@ -2195,7 +2230,7 @@ const struct ieee80211_ops mt7915_ops = {
+ 	.bss_info_changed = mt7915_bss_info_changed,
+ 	.start_ap = mt7915_start_ap,
+ 	.stop_ap = mt7915_stop_ap,
+-	.sta_state = mt76_sta_state,
++	.sta_state = mt7915_sta_state,
+ 	.sta_pre_rcu_remove = mt76_sta_pre_rcu_remove,
+ 	.link_sta_rc_update = mt7915_sta_rc_update,
+ 	.set_key = mt7915_set_key,
