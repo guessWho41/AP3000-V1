@@ -1,0 +1,54 @@
+diff --git a/net/usteer/patches/200-keep-the-request-until-it-ends.patch b/net/usteer/patches/200-keep-the-request-until-it-ends.patch
+new file mode 100644
+index 0000000..0ed8ef7
+--- /dev/null
++++ b/net/usteer/patches/200-keep-the-request-until-it-ends.patch
+@@ -0,0 +1,48 @@
++usteer: keep netifd's request until it has ended
++
++netifd's answer comes in two parts: the data, and then the status that ends the
++request. usteer took the request for finished after the first part. When it
++asked again, or the network went away, before the second part, the request was
++still in the list of libubus: it was cleared or freed there, and usteer then
++went round in that list for ever, with a whole processor core.
++
++--- a/netifd.c
+++++ b/netifd.c
++@@ -96,12 +96,20 @@
++ 	int rem;
++ 
++ 	ln = container_of(req, struct usteer_local_node, netifd.req);
++-	ln->netifd.req_pending = false;
++ 
++ 	blobmsg_for_each_attr(cur, msg, rem)
++ 		netifd_parse_radio(ln, cur);
++ }
++ 
+++static void
+++netifd_complete_cb(struct ubus_request *req, int ret)
+++{
+++	struct usteer_local_node *ln;
+++
+++	ln = container_of(req, struct usteer_local_node, netifd.req);
+++	ln->netifd.req_pending = false;
+++}
+++
++ static void netifd_update_node(struct usteer_node *node)
++ {
++ 	struct usteer_local_node *ln;
++@@ -113,6 +121,7 @@
++ 
++ 	if (ln->netifd.req_pending)
++ 		ubus_abort_request(ubus_ctx, &ln->netifd.req);
+++	ln->netifd.req_pending = false;
++ 
++ 	if (ubus_lookup_id(ubus_ctx, "network.wireless", &id))
++ 		return;
++@@ -120,6 +129,7 @@
++ 	blob_buf_init(&b, 0);
++ 	ubus_invoke_async(ubus_ctx, id, "status", b.head, &ln->netifd.req);
++ 	ln->netifd.req.data_cb = netifd_status_cb;
+++	ln->netifd.req.complete_cb = netifd_complete_cb;
++ 	ubus_complete_request_async(ubus_ctx, &ln->netifd.req);
++ 	ln->netifd.req_pending = true;
++ }
