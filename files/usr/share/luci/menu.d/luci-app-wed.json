@@ -8,7 +8,7 @@
 		},
 		"depends": {
 			"acl": [ "luci-app-wed" ],
-			"fs": { "/etc/modules.d/mt7996e": "file" }
+			"fs": { "/etc/modules.d/mt7915e": "file" }
 		}
 	}
 }
