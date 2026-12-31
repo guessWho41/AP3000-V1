@@ -6,14 +6,14 @@
 'require uci';
 'require ui';
 
-/* Turns on Wireless Ethernet Dispatch: the wed_enable parameter of mt7996e,
+/* Turns on Wireless Ethernet Dispatch: the wed_enable parameter of mt7915e,
  * which is off by default and which the driver reads only when it probes the
  * radio, so a change needs a reboot.
  *
  * The setting is kept in /etc/modules.conf, where kmodloader reads it and
  * sysupgrade keeps it. There is no UCI copy that could disagree with it. */
 
-const MODULE = 'mt7996e';
+const MODULE = 'mt7915e';
 const CONF = '/etc/modules.conf';
 /* kmodloader adds the options in here after those of modules.conf, and the
  * kernel uses the last value it is given */
@@ -102,9 +102,10 @@ function readState() {
 			override: wedValue(autoload.split(/\s+/).slice(1)),
 			loaded: param === 'Y',
 			irqs: irqs.length,
-			/* With WED the driver takes the interrupt of the WED block, which
-			 * is wired to the GIC, instead of the PCIe one (MSI) */
-			wedIrqs: irqs.filter(l => /\sGIC/.test(l)).length
+			/* With WED the driver takes the interrupt of the WED block (SPI 205,
+			 * so GIC 237 on the MT7981) instead of the one of the built-in
+			 * radio (SPI 213, GIC 245) */
+			wedIrqs: irqs.filter(l => /\sGIC\S*\s+237\s/.test(l)).length
 		};
 	});
 }
@@ -112,10 +113,8 @@ function readState() {
 function statusText(state) {
 	if (!state.irqs)
 		return _('Unknown: the Wi-Fi driver is not running');
-	if (state.wedIrqs === state.irqs)
-		return _('Active');
 	if (state.wedIrqs)
-		return _('Partly active: only some of the PCIe links of the radio use WED, see the kernel log');
+		return _('Active');
 	if (state.loaded)
 		return _('Not active, although the driver has it enabled: see the kernel log');
 	return _('Not active');
